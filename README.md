@@ -2,7 +2,7 @@
 
 [![GitHub Release](https://img.shields.io/github/v/release/itsnateai/MousewithoutBordersToggle)](https://github.com/itsnateai/MousewithoutBordersToggle/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![.NET 8](https://img.shields.io/badge/.NET-8.0-purple)](https://dotnet.microsoft.com/)
+[![.NET 10](https://img.shields.io/badge/.NET-10.0-purple)](https://dotnet.microsoft.com/)
 [![Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6)](https://github.com/itsnateai/MousewithoutBordersToggle)
 [![GitHub Downloads](https://img.shields.io/github/downloads/itsnateai/MousewithoutBordersToggle/total)](https://github.com/itsnateai/MousewithoutBordersToggle/releases)
 
@@ -22,7 +22,7 @@ A lightweight system tray companion for [PowerToys Mouse Without Borders](https:
 - **PowerToys submenu**: Quick access to PowerToys MWB settings and the legacy MWB configuration
 - **Run at startup**: One-click toggle to add/remove from Windows Startup folder
 - **One-way sharing**: Disable sharing on one machine while keeping it on another for directional clipboard/file transfer
-- **Zero polling**: Uses OS-level FileSystemWatcher — no CPU usage when idle
+- **Always in sync**: Windows reports settings changes instantly, and a lightweight check every 5 seconds catches anything it misses. The file is only read when it has changed.
 - **On-screen display**: Discreet dark bubble pinned above the system tray with a green/red state dot — no toast notification spam, no cursor tracking
 - **One-click self-update**: Check for new versions from the About dialog — SHA256-verified downloads, rolls back if the new build doesn't start cleanly
 
@@ -58,14 +58,14 @@ WinGet installs stay current automatically. The in-app **Update** button detects
 git clone https://github.com/itsnateai/MousewithoutBordersToggle.git
 cd MousewithoutBordersToggle
 
-# Framework-dependent (~280KB, requires .NET 8 runtime)
+# Framework-dependent (~280KB, requires .NET 10 runtime)
 dotnet publish -c Release -r win-x64
 
 # Self-contained single-file (~147MB, no runtime needed) — matches the release exe
 dotnet publish -c Release --self-contained true -r win-x64 -p:PublishSingleFile=true
 ```
 
-Output: `bin/Release/net8.0-windows/win-x64/publish/MWBToggle.exe`
+Output: `bin/Release/net10.0-windows/win-x64/publish/MWBToggle.exe`
 
 ### Self-update integrity
 
@@ -118,6 +118,7 @@ If MWB has the file briefly locked, the toggle retries a few times before giving
 - The file may be locked by MWB or quarantined by antivirus. Wait a moment and try again.
 
 **Nothing happens when I press the hotkey**
+- Look at the tray menu under *Hotkeys*. If it says *in use by another app*, close that app or pick a different combo. MWBToggle keeps trying and picks the hotkey up once it is free.
 - Open the About dialog and click *Open log folder* — MWBToggle writes a small diagnostic log at `%LOCALAPPDATA%\MWBToggle\mwbtoggle.log` whenever something goes wrong.
 
 ## FAQ
@@ -145,7 +146,7 @@ If MWB has the file briefly locked, the toggle retries a few times before giving
 
 | Path | Description |
 |------|-------------|
-| `MWBToggle.csproj` | .NET 8 project file |
+| `MWBToggle.csproj` | .NET 10 project file |
 | `Program.cs` | Entry point — per-session single-instance enforcement |
 | `MWBToggleApp.cs` | Main tray app — toggle, sync, pause, OSD, config |
 | `GlobalHotkey.cs` | Win32 RegisterHotKey (with MOD_NOREPEAT) + AHK-style parsing |
