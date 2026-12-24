@@ -290,7 +290,7 @@ internal sealed class MWBToggleApp : ApplicationContext
         _clipboardItem.Checked = true; // SyncTray will set the real state
         powerToysMenu.DropDownItems.Add(_clipboardItem);
         _transferFileItem = new ToolStripMenuItem("File Transfer", null, (_, _) => ToggleTransferFile());
-        _transferFileItem.Checked = true; // SyncTray will set the real state
+        _transferFileItem.Checked = false; // must match _lastTransferFileState: SyncTray only updates on change
         powerToysMenu.DropDownItems.Add(_transferFileItem);
         _menu.Items.Add(powerToysMenu);
 

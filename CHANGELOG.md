@@ -2,6 +2,12 @@
 
 *LTR — Long-Term Release · one-click self-update built in.*
 
+## [Unreleased]
+
+### Fixed
+- **The File Transfer tick in the PowerToys menu is right from startup.** It used to show a tick when
+  file sharing was already off as the app started.
+
 ## [2.6.0] — 2026-12-24
 
 ### Fixed
