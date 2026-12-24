@@ -2,7 +2,7 @@
 
 *LTR — Long-Term Release · one-click self-update built in.*
 
-## [Unreleased]
+## [2.6.1] — 2026-12-24
 
 ### Fixed
 - **The File Transfer tick in the PowerToys menu is right from startup.** It used to show a tick when

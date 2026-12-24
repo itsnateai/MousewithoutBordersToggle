@@ -21,9 +21,9 @@
          the value here. Kept stale-by-design so post-ship audits don't have to bump
          it. If you build locally with `dotnet publish` (no GH Actions), the artifact
          will report this stale value — that's a dev-build, not a release. -->
-    <Version>2.6.0</Version>
-    <FileVersion>2.6.0.0</FileVersion>
-    <InformationalVersion>2.6.0</InformationalVersion>
+    <Version>2.6.1</Version>
+    <FileVersion>2.6.1.0</FileVersion>
+    <InformationalVersion>2.6.1</InformationalVersion>
     <Description>Toggle Mouse Without Borders clipboard and file sharing</Description>
     <Product>MWBToggle</Product>
     <Company>itsNate</Company>
