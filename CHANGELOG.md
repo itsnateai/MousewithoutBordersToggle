@@ -2,7 +2,7 @@
 
 *LTR — Long-Term Release · one-click self-update built in.*
 
-## [2.6.0] — Unreleased
+## [2.6.0] — 2026-12-24
 
 ### Fixed
 - **A hotkey another app is using no longer fails quietly.** MWBToggle used to switch to a
@@ -21,6 +21,10 @@
   only opens the file when it has changed.
 - Updated to .NET 10, which receives security fixes until November 2028. The standard download
   still includes everything it needs.
+
+### Testing note
+- Checked in the running app with a test settings file. Not yet tested with live sharing between two
+  PCs.
 
 ## [2.5.24] — 2026-06-04
 
