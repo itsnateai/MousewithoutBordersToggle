@@ -53,16 +53,22 @@ internal sealed class MWBToggleApp : ApplicationContext
     private const int VK_RWIN = 0x5C;
 
     // ── Configuration (defaults, overridden by MWBToggle.ini) ──────────────
-    private string _hotkey = "#^+f";         // Win+Ctrl+Shift+F (fresh-install default)
+    private const string DefaultHotkey = "#^+f"; // Win+Ctrl+Shift+F
+    private string _hotkey = DefaultHotkey;  // fresh-install default; empty = unbound
     private string _fileTransferHotkey = ""; // empty = unbound
     // "System" (default — follow Windows), "Dark", or "Light". Unknown values
     // resolve to System via Theme.ResolveIsDark. Affects window chrome only
     // (About, hotkey picker, Update dialog, OSD, context menu) — tray icons
     // are colour-coded green/red and don't need theme-swapped variants.
     private string _themeMode = "System";
-    private readonly string _settingsPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        @"Microsoft\PowerToys\MouseWithoutBorders\settings.json");
+    private readonly string _settingsPath =
+#if DEBUG
+        // Test switch: point at a throwaway copy so testing never touches real MWB settings.
+        Environment.GetEnvironmentVariable("MWBTOGGLE_DIAG_SETTINGS") ??
+#endif
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            @"Microsoft\PowerToys\MouseWithoutBorders\settings.json");
     private readonly string _powerToysExe = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         @"PowerToys\PowerToys.exe");
@@ -116,6 +122,7 @@ internal sealed class MWBToggleApp : ApplicationContext
     private readonly MessageWindow _messageWindow;
     private FileSystemWatcher? _fileWatcher;
     private System.Windows.Forms.Timer? _debounceTimer;
+    private readonly System.Windows.Forms.Timer _backupTimer;
     private AboutForm? _aboutForm;
 
     // ── Embedded icons ─────────────────────────────────────────────────────
@@ -142,7 +149,11 @@ internal sealed class MWBToggleApp : ApplicationContext
     // at first class touch. Theme.Initialize must precede `new ThemedMenuRenderer()`.
     private readonly ThemedMenuRenderer _menuRenderer;
 
-    // ── SyncTray state cache (avoid allocations every 5s) ────────────────
+    // ── SyncTray state cache ─────────────────────────────────────────────
+    // Timestamp + size of settings.json when it was last read successfully. The backup
+    // timer compares against this, so it only opens the file when something changed.
+    private (DateTime Mtime, long Length)? _syncedStamp;
+    private string? _lastSyncWarning;
     private bool _lastSyncState;
     private bool _lastTransferFileState;
     private bool _lastSyncInitialized;
@@ -178,6 +189,11 @@ internal sealed class MWBToggleApp : ApplicationContext
             BackColor = Theme.BgColor,
             ForeColor = Theme.FgColor,
         };
+
+        // Create the window handle now. The file watcher and wake-from-sleep handler marshal
+        // through _menu.BeginInvoke, which throws until the handle exists. Otherwise that is
+        // only once the menu is first opened, and their events are dropped until then.
+        _ = _menu.Handle;
 
         // Title bar — click opens About
         var titleItem = new ToolStripMenuItem($"MWBToggle v{Version}", null, (_, _) => ShowAbout());
@@ -313,27 +329,10 @@ internal sealed class MWBToggleApp : ApplicationContext
         // TrayIconPromoter for the two-phase identification rules.
         StartTrayIconPromotion(trayBaseline);
 
-        // ── Global hotkey (may update _hotkey on fallback). Empty = user unbound it
-        // and we shouldn't silently rebind to the default on next launch.
-        if (!string.IsNullOrEmpty(_hotkey))
-            _globalHotkey = new GlobalHotkey(ref _hotkey, DoToggle, msg => ShowOSD(msg, 5000));
-
-        // File Transfer hotkey is optional — only register if the user configured one.
-        // allowFallback:false means a failed registration leaves IsRegistered=false rather
-        // than silently re-using the primary's ^!c combo.
-        if (!string.IsNullOrEmpty(_fileTransferHotkey))
-        {
-            _fileTransferGlobalHotkey = new GlobalHotkey(
-                ref _fileTransferHotkey, ToggleTransferFile,
-                msg => ShowOSD(msg, 5000),
-                allowFallback: false);
-            if (!_fileTransferGlobalHotkey.IsRegistered)
-            {
-                _fileTransferGlobalHotkey.Dispose();
-                _fileTransferGlobalHotkey = null;
-                _fileTransferHotkey = "";
-            }
-        }
+        // ── Global hotkeys. Empty = unbound. A combo another app owns is kept, shown as
+        // in use, and retried by the backup timer. The notice is shown from restoreTimer
+        // below because an OSD opened mid-constructor never paints.
+        string? hotkeyNotice = BindHotkeysAtStartup();
 
         // ── Message window for TaskbarCreated (Explorer restart recovery) ──
         // Re-capture a fresh baseline before the re-add so the promoter can
@@ -347,10 +346,19 @@ internal sealed class MWBToggleApp : ApplicationContext
             StartTrayIconPromotion(recoveryBaseline);
         });
 
-        // ── File watcher — replaces 5s polling timer ──────────────────────
-        // Only reads settings.json when it actually changes on disk,
-        // instead of polling every 5s (~12,000 reads/day of wasted I/O).
+        // ── File watcher — updates the icon as soon as settings.json changes.
+#if DEBUG
+        // Test switch: run without the watcher to prove the timer alone keeps the icon right.
+        if (Environment.GetEnvironmentVariable("MWBTOGGLE_DIAG_NO_WATCHER") != "1")
+#endif
         StartFileWatcher();
+
+        // ── Backup timer — the watcher can miss a change or stop without an error.
+        // A tick reads only the file's timestamp, plus one RegisterHotKey call for
+        // each hotkey still held by another app.
+        _backupTimer = new System.Windows.Forms.Timer { Interval = 5000 };
+        _backupTimer.Tick += (_, _) => OnBackupTick();
+        _backupTimer.Start();
 
         // ── Pause resume timer (one-shot) ──────────────────────────────────
         _pauseTimer = new System.Windows.Forms.Timer();
@@ -415,8 +423,10 @@ internal sealed class MWBToggleApp : ApplicationContext
                     if (_disposed) return;
                     ShowOSD($"Theme applied · {_themeMode}", 2500);
                 };
-                themeOsdTimer.Start();
+                // A hotkey problem matters more than the theme confirmation.
+                if (hotkeyNotice is null) themeOsdTimer.Start();
             }
+            if (hotkeyNotice is not null) ShowOSD(hotkeyNotice, 6000);
             // If both flags are present (pathological — would only happen if a
             // theme restart races mid-update, or a user manually launches with
             // both), let the theme-applied OSD take precedence and skip the
@@ -436,6 +446,78 @@ internal sealed class MWBToggleApp : ApplicationContext
         // on the next launch. If we crashed before this, .old persists for recovery.
         UpdateDialog.WriteStartupSentinel();
         Logger.Info($"MWBToggle v{Version} started.");
+    }
+
+    /// <summary>
+    /// Register the configured hotkeys. Returns a message for the user if one of them
+    /// isn't working, or null when all is well.
+    /// </summary>
+    private string? BindHotkeysAtStartup()
+    {
+        string? notice = null;
+
+        if (_hotkey.Length > 0)
+        {
+            if (!GlobalHotkey.ParseAhkHotkey(_hotkey, out _, out _))
+            {
+                notice = $"Hotkey \"{_hotkey}\" isn't valid — using {HotkeyToReadable(DefaultHotkey)}.";
+                _hotkey = DefaultHotkey;
+            }
+            _globalHotkey = new GlobalHotkey(_hotkey, DoToggle);
+            if (!_globalHotkey.IsRegistered) notice = HotkeyInUseMessage(_hotkey);
+        }
+
+        if (_fileTransferHotkey.Length > 0)
+        {
+            string? problem = null;
+            if (!GlobalHotkey.ParseAhkHotkey(_fileTransferHotkey, out _, out _))
+                problem = $"File Transfer hotkey \"{_fileTransferHotkey}\" isn't valid.";
+            else if (string.Equals(_fileTransferHotkey, _hotkey, StringComparison.OrdinalIgnoreCase))
+                problem = "File Transfer hotkey is the same as the main hotkey.";
+
+            if (problem is not null)
+            {
+                _fileTransferHotkey = "";
+            }
+            else
+            {
+                _fileTransferGlobalHotkey = new GlobalHotkey(_fileTransferHotkey, ToggleTransferFile);
+                if (!_fileTransferGlobalHotkey.IsRegistered) problem = HotkeyInUseMessage(_fileTransferHotkey);
+            }
+            notice = notice is null ? problem : problem is null ? notice : notice + "\n" + problem;
+        }
+
+        if (notice is not null) Logger.Warn(notice.Replace('\n', ' '));
+        RefreshHotkeyLabels();
+        return notice;
+    }
+
+    private static string HotkeyInUseMessage(string hotkey) =>
+        $"{HotkeyToReadable(hotkey)} is in use by another app — will keep trying.";
+
+    private void OnBackupTick()
+    {
+        if (_disposed || _toggleInProgress) return;
+
+        RetryHotkey(_globalHotkey, _hotkey);
+        RetryHotkey(_fileTransferGlobalHotkey, _fileTransferHotkey);
+
+        if (ReadStamp(_settingsPath) != _syncedStamp) SyncTray();
+    }
+
+    private void RetryHotkey(GlobalHotkey? hotkey, string combo)
+    {
+        if (hotkey is null || hotkey.IsRegistered || !hotkey.TryRegister()) return;
+        Logger.Info($"{HotkeyToReadable(combo)} is free again — hotkey registered.");
+        RefreshHotkeyLabels();
+    }
+
+    // Reads file metadata only. A missing file gets its own stamp, so appearing and
+    // disappearing both count as changes.
+    internal static (DateTime Mtime, long Length) ReadStamp(string path)
+    {
+        var info = new FileInfo(path);
+        return info.Exists ? (info.LastWriteTimeUtc, info.Length) : (DateTime.MinValue, -1);
     }
 
     // ╔══════════════════════════════════════════════════════════════════════╗
@@ -691,9 +773,8 @@ internal sealed class MWBToggleApp : ApplicationContext
     }
 
     /// <summary>
-    /// Watch settings.json for changes instead of polling every 5s.
-    /// FileSystemWatcher uses OS-level notifications (ReadDirectoryChangesW)
-    /// — zero CPU/memory when idle, fires only when MWB actually writes.
+    /// Watch settings.json so the icon updates as soon as MWB changes it.
+    /// The backup timer covers anything this misses.
     /// </summary>
     private void StartFileWatcher()
     {
@@ -729,12 +810,12 @@ internal sealed class MWBToggleApp : ApplicationContext
 
         _fileWatcher = new FileSystemWatcher(dir, file)
         {
-            NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size,
-            EnableRaisingEvents = true
+            // FileName: a save that swaps in a new file raises Renamed/Created, not Changed.
+            NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName,
         };
 
         // FileSystemWatcher fires on a threadpool thread — marshal to UI thread
-        _fileWatcher.Changed += (_, _) =>
+        void OnSettingsFileEvent(object sender, FileSystemEventArgs e)
         {
             try
             {
@@ -752,9 +833,12 @@ internal sealed class MWBToggleApp : ApplicationContext
             catch (Exception ex)
             {
                 // Anything else means the FSW pipeline is in trouble — log so support sees it.
-                Logger.Warn($"FSW Changed BeginInvoke: {ex.Message}");
+                Logger.Warn($"FSW event BeginInvoke: {ex.Message}");
             }
-        };
+        }
+        _fileWatcher.Changed += OnSettingsFileEvent;
+        _fileWatcher.Created += OnSettingsFileEvent;
+        _fileWatcher.Renamed += OnSettingsFileEvent;
 
         // If the watcher errors (network drive disconnect, settings dir removed, etc.),
         // attempt to restart it in-place. If that fails (common case: the dir is gone
@@ -786,6 +870,7 @@ internal sealed class MWBToggleApp : ApplicationContext
                 catch (Exception ex2) { Logger.Warn($"FileSystemWatcher Error — bootstrap re-init marshal failed: {ex2.Message}"); }
             }
         };
+        _fileWatcher.EnableRaisingEvents = true;
     }
 
     // Single-shot guard for the bootstrap watcher: IncludeSubdirectories means we can get
@@ -840,12 +925,24 @@ internal sealed class MWBToggleApp : ApplicationContext
         };
     }
 
+    // The backup timer retries a failed read every few seconds; log each problem once.
+    private void WarnSyncOnce(string message)
+    {
+        if (message == _lastSyncWarning) return;
+        _lastSyncWarning = message;
+        Logger.Warn(message);
+    }
+
     private void SyncTray()
     {
         bool clipOn = false;
         bool fileOn = false;
+        // Taken before the read: a write that lands in between leaves an older stamp,
+        // so the backup timer reads again. Not stored on failure, for the same reason.
+        (DateTime, long) stamp;
         try
         {
+            stamp = ReadStamp(_settingsPath);
             if (File.Exists(_settingsPath))
             {
                 // Reject files over 1MB — valid MWB settings.json is <5KB
@@ -862,7 +959,7 @@ internal sealed class MWBToggleApp : ApplicationContext
                 // settles, or DoToggle's verify step will surface a real error.
                 if (!cm.Success || !fm.Success)
                 {
-                    Logger.Warn("SyncTray regex partial match — settings.json mid-write or schema drifted; skipping icon update.");
+                    WarnSyncOnce("SyncTray regex partial match — settings.json mid-write or schema drifted; skipping icon update.");
                     return;
                 }
                 clipOn = cm.Groups[1].Value == "true";
@@ -871,15 +968,19 @@ internal sealed class MWBToggleApp : ApplicationContext
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // File locked or briefly inaccessible — watcher will fire again on next write.
+            // File locked or briefly inaccessible — the backup timer tries again.
             // Narrowed from bare catch so surprise exceptions still surface in the log.
             return;
         }
         catch (Exception ex)
         {
-            Logger.Warn($"SyncTray read: {ex.Message}");
+            WarnSyncOnce($"SyncTray read: {ex.Message}");
             return;
         }
+        if (_syncedStamp is not null && (clipOn != _lastSyncState || fileOn != _lastTransferFileState))
+            Logger.Info($"Tray updated — Clipboard={clipOn} Files={fileOn}");
+        _syncedStamp = stamp;
+        _lastSyncWarning = null;
 
         // Only update tray icon when state actually changes
         if (!_lastSyncInitialized || clipOn != _lastSyncState)
@@ -1845,8 +1946,7 @@ internal sealed class MWBToggleApp : ApplicationContext
 
         _globalHotkey?.Dispose();
         _hotkey = pick.Ahk;
-        _globalHotkey = new GlobalHotkey(ref _hotkey, DoToggle,
-            msg => ShowOSD(msg, 5000));
+        _globalHotkey = new GlobalHotkey(_hotkey, DoToggle);
 
         // If new primary collides with existing file-transfer binding, unbind the latter.
         bool secondaryCleared = false;
@@ -1864,7 +1964,7 @@ internal sealed class MWBToggleApp : ApplicationContext
             ? new[] { ("Hotkey", _hotkey), ("FileTransferHotkey", "") }
             : new[] { ("Hotkey", _hotkey) };
         SaveConfig(toSave);
-        ShowOSD("Hotkey · " + HotkeyToReadable(_hotkey));
+        ShowOSD(_globalHotkey.IsRegistered ? "Hotkey · " + HotkeyToReadable(_hotkey) : HotkeyInUseMessage(_hotkey));
     }
 
     /// <summary>
@@ -1971,17 +2071,20 @@ internal sealed class MWBToggleApp : ApplicationContext
     private void RefreshHotkeyLabels()
     {
         if (_primaryHotkeySubtitle != null)
-            _primaryHotkeySubtitle.Text = HotkeyToReadable(_hotkey);
+            _primaryHotkeySubtitle.Text = HotkeyToReadable(_hotkey) + InUseSuffix(_globalHotkey);
         if (_fileTransferHotkeySubtitle != null)
             _fileTransferHotkeySubtitle.Text = string.IsNullOrEmpty(_fileTransferHotkey)
                 ? "(none)"
-                : HotkeyToReadable(_fileTransferHotkey);
+                : HotkeyToReadable(_fileTransferHotkey) + InUseSuffix(_fileTransferGlobalHotkey);
         // Keep the About window's click-to-edit hotkey fields in sync when a rebind
         // happens while it's open — this method is the single source of truth for
         // hotkey-label updates, so the open dialog refreshes for free.
         if (_aboutForm != null && !_aboutForm.IsDisposed)
             _aboutForm.SetHotkeys(_hotkey, _fileTransferHotkey);
     }
+
+    private static string InUseSuffix(GlobalHotkey? hotkey) =>
+        hotkey is { IsRegistered: false } ? " (in use by another app)" : "";
 
     /// <summary>
     /// Change the optional File Transfer scalpel hotkey. Supports Unbind.
@@ -2012,27 +2115,13 @@ internal sealed class MWBToggleApp : ApplicationContext
 
         _fileTransferGlobalHotkey?.Dispose();
         _fileTransferHotkey = pick.Ahk;
-        _fileTransferGlobalHotkey = new GlobalHotkey(
-            ref _fileTransferHotkey, ToggleTransferFile,
-            msg => ShowOSD(msg, 5000),
-            allowFallback: false);
-
-        // If registration failed even after CanRegister passed (tiny race window), don't
-        // leave the menu claiming a binding that doesn't actually work.
-        if (!_fileTransferGlobalHotkey.IsRegistered)
-        {
-            _fileTransferGlobalHotkey.Dispose();
-            _fileTransferGlobalHotkey = null;
-            _fileTransferHotkey = "";
-            RefreshHotkeyLabels();
-            SaveConfig(new[] { ("FileTransferHotkey", "") });
-            ShowOSD("File Transfer hotkey could not be registered — try another combo.", 5000);
-            return;
-        }
+        _fileTransferGlobalHotkey = new GlobalHotkey(_fileTransferHotkey, ToggleTransferFile);
 
         RefreshHotkeyLabels();
         SaveConfig(new[] { ("FileTransferHotkey", _fileTransferHotkey) });
-        ShowOSD("File Hotkey · " + HotkeyToReadable(_fileTransferHotkey));
+        ShowOSD(_fileTransferGlobalHotkey.IsRegistered
+            ? "File Hotkey · " + HotkeyToReadable(_fileTransferHotkey)
+            : HotkeyInUseMessage(_fileTransferHotkey));
     }
 
     private void ToggleShareClipboard()
@@ -2355,8 +2444,9 @@ internal sealed class MWBToggleApp : ApplicationContext
 
         var config = IniConfig.Load(iniPath);
 
+        // Present but empty means the user unbound it. Only a missing key gets the default.
         string? val = config.Get("Settings", "Hotkey");
-        if (!string.IsNullOrEmpty(val))
+        if (val is not null)
             _hotkey = val;
 
         val = config.Get("Settings", "FileTransferHotkey");
@@ -2619,6 +2709,7 @@ internal sealed class MWBToggleApp : ApplicationContext
         _fileWatcher?.Dispose();
         _debounceTimer?.Stop();
         _debounceTimer?.Dispose();
+        _backupTimer.Dispose();
         _pauseTimer.Stop();
         _pauseTimer.Dispose();
         _messageWindow.DestroyHandle();
@@ -2645,6 +2736,7 @@ internal sealed class MWBToggleApp : ApplicationContext
             _fileWatcher?.Dispose();
             _debounceTimer?.Stop();
             _debounceTimer?.Dispose();
+            _backupTimer.Dispose();
             _pauseTimer.Dispose();
             _messageWindow.DestroyHandle();
             _osd.Dispose();

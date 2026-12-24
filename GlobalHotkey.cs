@@ -29,52 +29,31 @@ internal sealed class GlobalHotkey : IDisposable
     private const uint MOD_NOREPEAT = 0x4000;
 
     private readonly HotkeyWindow _window;
+    private readonly uint _modifiers;
+    private readonly uint _vk;
     private bool _disposed;
 
-    /// <summary>
-    /// True if RegisterHotKey succeeded for the requested combo (before any fallback).
-    /// Also true when the fallback binding succeeded. False only when registration
-    /// failed AND fallback was disabled — caller should Dispose and surface the error.
-    /// </summary>
-    public bool IsRegistered { get; }
+    /// <summary>True while Windows has this combo registered to us.</summary>
+    public bool IsRegistered { get; private set; }
 
     /// <summary>
-    /// Register a global hotkey.
-    ///
-    /// When <paramref name="allowFallback"/> is true (primary / required hotkey) and
-    /// parsing or registration fails, this falls back to Win+Ctrl+Shift+F and updates
-    /// <paramref name="ahkHotkey"/> to reflect the actual registered binding.
-    ///
-    /// When <paramref name="allowFallback"/> is false (optional / secondary hotkey),
-    /// failure leaves the instance in an unregistered state with <see cref="IsRegistered"/>
-    /// false, so the caller can show a specific error instead of silently clobbering
-    /// the primary hotkey's combo.
+    /// Bind a global hotkey. If another app already owns the combo, the instance stays
+    /// unregistered and the caller can keep calling <see cref="TryRegister"/> until the
+    /// combo is free. It never switches to a different combo on its own.
     /// </summary>
-    public GlobalHotkey(ref string ahkHotkey, Action callback,
-                        Action<string>? onWarning = null,
-                        bool allowFallback = true)
+    public GlobalHotkey(string ahkHotkey, Action callback)
     {
-        bool parsed = ParseAhkHotkey(ahkHotkey, out uint modifiers, out uint vk);
-
+        ParseAhkHotkey(ahkHotkey, out _modifiers, out _vk);
         _window = new HotkeyWindow(callback);
+        TryRegister();
+    }
 
-        if (parsed && RegisterHotKey(_window.Handle, HOTKEY_ID, modifiers | MOD_NOREPEAT, vk))
-        {
-            IsRegistered = true;
-            return;
-        }
-
-        if (!allowFallback)
-        {
-            onWarning?.Invoke($"Could not register {ahkHotkey} — already taken.");
-            IsRegistered = false;
-            return;
-        }
-
-        onWarning?.Invoke($"Invalid hotkey: {ahkHotkey} — falling back to Win+Ctrl+Shift+F.");
-        ahkHotkey = "#^+f";
-        IsRegistered = RegisterHotKey(_window.Handle, HOTKEY_ID,
-            MOD_WIN | MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, (uint)Keys.F);
+    /// <summary>Register if not already registered. Returns the resulting state.</summary>
+    public bool TryRegister()
+    {
+        if (!IsRegistered && !_disposed && _vk != 0)
+            IsRegistered = RegisterHotKey(_window.Handle, HOTKEY_ID, _modifiers | MOD_NOREPEAT, _vk);
+        return IsRegistered;
     }
 
     /// <summary>
@@ -188,7 +167,8 @@ internal sealed class GlobalHotkey : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        UnregisterHotKey(_window.Handle, HOTKEY_ID);
+        if (IsRegistered) UnregisterHotKey(_window.Handle, HOTKEY_ID);
+        IsRegistered = false;
         _window.DestroyHandle();
     }
 

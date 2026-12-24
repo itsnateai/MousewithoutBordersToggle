@@ -2,6 +2,30 @@
 
 *LTR — Long-Term Release · one-click self-update built in.*
 
+## [2.6.0] — 2026-12-24
+
+### Fixed
+- **A hotkey another app is using no longer fails quietly.** MWBToggle used to switch to a
+  different combo, or drop the hotkey, while the menu still showed the old one. It now keeps your
+  hotkey, tells you it is in use, and picks it up once the other app lets go.
+- **A cleared hotkey stays cleared.** After you unbound the main hotkey, the default
+  Win+Ctrl+Shift+F came back the next time the app started.
+- **The tray icon follows settings changes from the moment the app starts.** Changes made in
+  PowerToys were ignored until you had opened the tray menu once, and saves that replace the
+  settings file were always missed. Either could leave the icon showing the wrong state.
+- **A timed pause that ends while the PC is asleep resumes sharing right after waking**, even if
+  the tray menu hasn't been opened yet.
+
+### Changed
+- The app now double-checks the settings file every 5 seconds in case Windows misses a change. It
+  only opens the file when it has changed.
+- Updated to .NET 10, which receives security fixes until November 2028. The standard download
+  still includes everything it needs.
+
+### Testing note
+- Checked in the running app with a test settings file. Not yet tested with live sharing between two
+  PCs.
+
 ## [2.5.24] — 2026-06-04
 
 ### Fixed — hotkey picker now opens *owned* by the About window (re-entrancy + z-order hardening)

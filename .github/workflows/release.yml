@@ -24,7 +24,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3db3ced7 # v5.2.0
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Extract version from tag
         id: version
@@ -46,7 +46,7 @@ jobs:
       - name: Prepare assets
         shell: bash
         run: |
-          cp bin/Release/net8.0-windows/win-x64/publish/MWBToggle.exe MWBToggle.exe
+          cp bin/Release/net10.0-windows/win-x64/publish/MWBToggle.exe MWBToggle.exe
           sha256sum MWBToggle.exe > SHA256SUMS
 
       - name: Extract release notes from CHANGELOG
