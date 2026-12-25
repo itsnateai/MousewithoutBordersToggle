@@ -44,6 +44,10 @@ internal sealed class UpdateDialog : Form
 
     public UpdateDialog()
     {
+        // Hold layout until every control is added (ResumeLayout below). Otherwise setting
+        // AutoScaleMode scales the still-empty form at once, and the controls added afterwards
+        // keep their 96-DPI sizes, padding and margins inside a 150% window.
+        SuspendLayout();
         Text = $"{AppName} — Update";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -60,11 +64,7 @@ internal sealed class UpdateDialog : Form
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
         // Size to content at any DPI via AutoSize + layout containers (the form grows to fit
-        // the font-scaled content) instead of a fixed ClientSize that a direct high-DPI launch
-        // fails to grow (fonts scale, bounds don't → clip). The layout is relational — it does
-        // not depend on AutoScaleMode.Dpi growing the ClientSize (the part that's broken on a
-        // direct launch); LogicalToDeviceUnits still reads the device DPI for owner-set sizes.
-        // See AboutForm + DpiFit + the EQSwitch CardLayout pattern.
+        // the scaled content) instead of a fixed ClientSize. See AboutForm + DpiFit.
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Padding = new Padding(16, 14, 16, 12);
@@ -81,6 +81,9 @@ internal sealed class UpdateDialog : Form
             BackColor = Theme.BgColor,
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        // Hold this one too: laying it out before the form scales would stretch the progress
+        // bar to the device-size status text, and the scale pass would then enlarge it again.
+        root.SuspendLayout();
 
         _lblStatus = new Label
         {
@@ -180,6 +183,11 @@ internal sealed class UpdateDialog : Form
         // before that), Esc always cancels and disposes the in-flight HTTP request.
         AcceptButton = _btnAction;
         CancelButton = _btnCancel;
+
+        ResumeLayout(false);   // scales the form and its controls
+        root.ResumeLayout(false);
+        root.PerformLayout();
+        PerformLayout();
 
         _marqueeTimer = new System.Windows.Forms.Timer { Interval = 30 };
         _marqueeTimer.Tick += (_, _) =>
@@ -838,10 +846,6 @@ internal sealed class UpdateDialog : Form
 
             var toast = new Form
             {
-                // Pin design baseline to 96 DPI BEFORE AutoScaleMode so the
-                // Padding literal below scales correctly on 125%+ monitors.
-                AutoScaleDimensions = new SizeF(96F, 96F),
-                AutoScaleMode = AutoScaleMode.Dpi,
                 FormBorderStyle = FormBorderStyle.None,
                 ShowInTaskbar = false,
                 TopMost = true,
@@ -854,21 +858,34 @@ internal sealed class UpdateDialog : Form
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 Padding = new Padding(12, 8, 12, 8)
             };
+            // Set scaling with layout held, so it runs once the label is in place and
+            // covers the padding too (same reason as the constructor above).
+            toast.SuspendLayout();
+            toast.AutoScaleDimensions = new SizeF(96F, 96F);
+            toast.AutoScaleMode = AutoScaleMode.Dpi;
             var toastFont = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             var lbl = new Label
             {
                 Text = $"{AppName} updated to v{version}",
                 AutoSize = true,
                 Font = toastFont,
+                // Form.Padding does not move an undocked label, so place it at the padding offset.
+                Location = new Point(toast.Padding.Left, toast.Padding.Top),
+                Margin = Padding.Empty,
                 ForeColor = Theme.FgColor,
                 BackColor = Theme.HighlightBg,
             };
             toast.Controls.Add(lbl);
+            toast.ResumeLayout(false);
+            toast.PerformLayout();
             toast.FormClosed += (_, _) => toastFont.Dispose();
 
             var screen = (Screen.PrimaryScreen ?? Screen.AllScreens[0]).WorkingArea;
             toast.Load += (_, _) =>
-                toast.Location = new Point(screen.Right - toast.Width - 20, screen.Bottom - toast.Height - 20);
+                {
+                int gap = toast.LogicalToDeviceUnits(20);
+                toast.Location = new Point(screen.Right - toast.Width - gap, screen.Bottom - toast.Height - gap);
+            };
             toast.Show();
 
             var dismiss = new System.Windows.Forms.Timer { Interval = 5000 };

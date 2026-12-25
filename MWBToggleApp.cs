@@ -1596,11 +1596,7 @@ internal sealed class MWBToggleApp : ApplicationContext
     {
         var form = new Form
         {
-            AutoScaleDimensions = new SizeF(96F, 96F),
-            AutoScaleMode = AutoScaleMode.Dpi,
-            // Size to content via AutoSize + layout containers — a fixed ClientSize doesn't grow
-            // on a direct high-DPI launch (AutoScaleMode.Dpi doesn't scale it there), clipping the
-            // 150%-font labels. Relational layout is correct at 100% and 150%. Mirrors AboutForm.
+            // Size to content via AutoSize + layout containers. Mirrors AboutForm.
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Padding = new Padding(14, 12, 14, 12),
@@ -1614,6 +1610,12 @@ internal sealed class MWBToggleApp : ApplicationContext
             ForeColor = Theme.FgColor,
             KeyPreview = true
         };
+        // Set scaling with layout held until every control is added (ResumeLayout below).
+        // Otherwise it scales the still-empty form at once, and the controls added afterwards
+        // keep their 96-DPI padding and margins inside a 150% window.
+        form.SuspendLayout();
+        form.AutoScaleDimensions = new SizeF(96F, 96F);
+        form.AutoScaleMode = AutoScaleMode.Dpi;
         // DWM dark titlebar must be applied AFTER handle creation but BEFORE the first
         // NC-paint. HandleCreated fires synchronously inside ShowDialog before the form
         // becomes visible, so wiring here is the canonical hook.
@@ -1718,6 +1720,8 @@ internal sealed class MWBToggleApp : ApplicationContext
 
         form.CancelButton = cancelBtn;
         form.AcceptButton = setBtn;
+        form.ResumeLayout(false);
+        form.PerformLayout();
         // AutoSize form grows from its top-left; re-center as the status line grows on the
         // first keypress so the dialog stays put.
         DpiFit.KeepCentered(form);
