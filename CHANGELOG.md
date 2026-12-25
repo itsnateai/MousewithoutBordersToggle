@@ -2,6 +2,15 @@
 
 *LTR — Long-Term Release · one-click self-update built in.*
 
+## [2.6.2] — 2026-12-24
+
+### Fixed
+- **Windows keep their spacing at 125%, 150% and higher display scaling.** In the About, hotkey and
+  Update windows, the text grew but the gaps and button padding stayed at their 100% size, so
+  everything looked cramped.
+- **The "updated to" notice has space around its text.** The text used to sit against the top-left
+  corner at every display scale.
+
 ## [2.6.1] — 2026-12-24
 
 ### Fixed

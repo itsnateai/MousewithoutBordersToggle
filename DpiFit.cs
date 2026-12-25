@@ -8,10 +8,9 @@ namespace MWBToggle;
 /// <summary>
 /// Manual DPI width-sizing for fixed-width fields (ComboBox, NumericUpDown, fixed TextBox)
 /// inside a layout-container form. The containers (TableLayoutPanel + AutoSize) handle
-/// positions + heights (font-driven) and the form AutoSizes to content, but a fixed field's
-/// literal WIDTH does NOT grow on its own: AutoScaleMode.Dpi does not scale control widths on
-/// a direct high-DPI launch (empirically dead for these forms at 150%). So size each fit field
-/// to ITS content at the device DPI, once after the handle exists.
+/// positions + heights (font-driven) and the form AutoSizes to content, but these fields have
+/// no AutoSize of their own. So size each fit field to ITS content at the device DPI, once
+/// after the handle exists.
 ///
 /// Ported from EQSwitch <c>UI/CardLayout.cs DpiScale.SizeFitFields</c> — the technique verified
 /// pixel-proportional at real 150%. Fields that stretch (Anchor includes Right, or Dock != None)

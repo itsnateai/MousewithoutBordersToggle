@@ -46,6 +46,10 @@ internal sealed class AboutForm : Form
         _onEditFileTransferHotkey = onEditFileTransferHotkey;
         _currentThemeMode = currentThemeMode;
 
+        // Hold layout until every control is added (ResumeLayout below). Otherwise setting
+        // AutoScaleMode scales the still-empty form at once, and the controls added afterwards
+        // keep their 96-DPI sizes, padding and margins inside a 150% window.
+        SuspendLayout();
         Text = $"MWBToggle v{MWBToggleApp.Version} — About";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -56,10 +60,8 @@ internal sealed class AboutForm : Form
         ForeColor = Theme.FgColor;
         // Pin design baseline to 96 DPI before AutoScaleMode. The window then
         // SIZES ITSELF to its (font-scaled) content via AutoSize instead of a
-        // fixed ClientSize — a direct high-DPI launch fails to grow a fixed
-        // ClientSize (fonts scale, bounds don't → clipped text), so the layout
-        // is relational (TableLayoutPanel + AutoSize) and correct by construction
-        // at 100% and 150% alike. See feedback_winforms_layout_first_not_magic_numbers.
+        // fixed ClientSize, so the layout is relational (TableLayoutPanel + AutoSize)
+        // and correct by construction at 100% and 150% alike.
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoSize = true;
@@ -293,6 +295,9 @@ internal sealed class AboutForm : Form
 
         AcceptButton = closeBtn;
         CancelButton = closeBtn;
+
+        ResumeLayout(false);
+        PerformLayout();
     }
 
     /// <summary>
@@ -359,8 +364,8 @@ internal sealed class AboutForm : Form
     {
         base.OnHandleCreated(e);
         Theme.ApplyTitleBarMode(Handle);
-        // The Theme ComboBox is fixed-width and AutoScale won't grow it at 150% — size it
-        // to its longest item ("System") at the device DPI. See DpiFit (EQSwitch CardLayout).
+        // Size the Theme ComboBox to its longest item ("System") at the device DPI, since
+        // ComboBox has no AutoSize. See DpiFit.
         DpiFit.SizeFitFields(this);
         // AutoSize form grows from its top-left; re-center if SetHotkeys changes the label
         // widths on a cached re-show so the dialog doesn't drift off-centre.
