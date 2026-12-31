@@ -228,6 +228,24 @@ internal sealed class AboutForm : Form
 
         root.Controls.Add(themeRow);
 
+        var coffeeLink = new LinkLabel
+        {
+            Text = "Buy me a coffee",
+            AutoSize = true,
+            Anchor = AnchorStyles.None,
+            LinkColor = Theme.AccentBlue,
+            ActiveLinkColor = Theme.AccentBlue,
+            VisitedLinkColor = Theme.AccentBlue,
+            BackColor = Theme.BgColor,
+            Margin = new Padding(3, 0, 3, 10),
+        };
+        coffeeLink.LinkClicked += (_, _) =>
+        {
+            // nosemgrep: gitlab.security_code_scan.SCS0001-1 -- URL is a string literal, zero user input
+            using var _ = Process.Start(new ProcessStartInfo("https://buymeacoffee.com/itsnateai") { UseShellExecute = true });
+        };
+        root.Controls.Add(coffeeLink);
+
         // ── Bottom action row: GitHub | Update | Close, centred and evenly spaced ──
         var buttonRow = new FlowLayoutPanel
         {

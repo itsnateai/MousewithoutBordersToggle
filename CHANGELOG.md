@@ -2,6 +2,11 @@
 
 *LTR — Long-Term Release · one-click self-update built in.*
 
+## [2.6.3] — 2026-12-31
+
+### Fixed
+- **Buy Me a Coffee link was bad 🙃** Updated, and added a link to the About page. Fuel for Claude is appreciated <3 ~
+
 ## [2.6.2] — 2026-12-24
 
 ### Fixed
